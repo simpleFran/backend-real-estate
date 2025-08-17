@@ -1,0 +1,39 @@
+// schema.prisma
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Property {
+  id          String          @id @default(cuid())
+  title       String
+  description String
+  price       Float
+  purpose     Purpose
+  type        String          // Ex: "apartment", "house"
+  city        String
+  country     String?
+  address     String?
+  area        Float?          // em m²
+  rooms       Int?
+  baths       Int?
+  images      PropertyImage[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+model PropertyImage {
+  id         String    @id @default(cuid())
+  url        String
+  propertyId String
+  property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+}
+
+enum Purpose {
+  FOR_SALE
+  FOR_RENT
+}

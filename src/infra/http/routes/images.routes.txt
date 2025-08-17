@@ -1,0 +1,62 @@
+import { FastifyInstance } from "fastify";
+import { adminGuard } from "./admin-guard";
+import { prisma } from "../lib/prisma";
+import { cloudinary } from "../lib/cloudinary";
+import fp from "fastify-plugin";
+import multipart from "@fastify/multipart";
+import { z } from "zod";
+
+export const imagesRoutes = fp(async (app: FastifyInstance) => {
+  await app.register(multipart);
+
+  // POST /properties/:id/images (admin)
+  app.post("/properties/:id/images", { preHandler: adminGuard }, async (req, reply) => {
+    const params = z.object({ id: z.string() }).parse(req.params);
+
+    const parts = req.parts();
+    const uploads: string[] = [];
+
+    for await (const part of parts) {
+      if (part.type === "file") {
+        const result = await cloudinary.uploader.upload_stream(
+          { folder: "imoveis" },
+          // @ts-ignore: Node stream callback bridge
+          (error, result) => {}
+        );
+
+        // Para simplificar, use buffer:
+        const chunks: any[] = [];
+        for await (const chunk of part.file) chunks.push(chunk);
+        const buffer = Buffer.concat(chunks);
+
+        const uploadResult = await new Promise<{ secure_url: string }>((resolve, reject) => {
+          const stream = cloudinary.uploader.upload_stream(
+            { folder: "imoveis" },
+            (err, res) => (err ? reject(err) : resolve(res as any))
+          );
+          stream.end(buffer);
+        });
+
+        uploads.push(uploadResult.secure_url);
+      }
+    }
+
+    await prisma.property.update({
+      where: { id: params.id },
+      data: {
+        images: {
+          create: uploads.map((url) => ({ url })),
+        },
+      },
+    });
+
+    return reply.code(201).send({ uploaded: uploads });
+  });
+
+  // DELETE /properties/:id/images/:imageId (admin)
+  app.delete("/properties/:id/images/:imageId", { preHandler: adminGuard }, async (req, reply) => {
+    const params = z.object({ id: z.string(), imageId: z.string() }).parse(req.params);
+    await prisma.propertyImage.delete({ where: { id: params.imageId } });
+    return reply.code(204).send();
+  });
+});

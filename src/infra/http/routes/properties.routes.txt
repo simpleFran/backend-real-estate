@@ -1,0 +1,157 @@
+import { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { prisma } from "../lib/prisma";
+import { adminGuard } from "./admin-guard";
+
+export async function propertiesRoutes(app: FastifyInstance) {
+  // GET /properties (com filtros)
+  app.get("/properties", async (req, reply) => {
+    const schema = z.object({
+      q: z.string().optional(),                     // texto no título/descrição
+      purpose: z.enum(["FOR_SALE", "FOR_RENT"]).optional(),
+      type: z.nativeEnum((await import("@prisma/client")).PropertyType).optional(),
+      minPrice: z.coerce.number().optional(),
+      maxPrice: z.coerce.number().optional(),
+      bedrooms: z.coerce.number().optional(),
+      bathrooms: z.coerce.number().optional(),
+      locationId: z.string().optional(),
+      page: z.coerce.number().default(1),
+      perPage: z.coerce.number().default(20),
+      sort: z.enum(["price_asc", "price_desc", "created_desc", "created_asc"]).default("created_desc"),
+    });
+
+    const query = schema.parse(req.query);
+    const where: any = {};
+
+    if (query.q) {
+      where.OR = [
+        { title: { contains: query.q, mode: "insensitive" } },
+        { description: { contains: query.q, mode: "insensitive" } },
+      ];
+    }
+    if (query.purpose) where.purpose = query.purpose;
+    if (query.type) where.type = query.type;
+    if (query.bedrooms) where.bedrooms = { gte: query.bedrooms };
+    if (query.bathrooms) where.bathrooms = { gte: query.bathrooms };
+    if (query.locationId) where.locationId = query.locationId;
+    if (query.minPrice || query.maxPrice) {
+      where.price = {};
+      if (query.minPrice) where.price.gte = query.minPrice;
+      if (query.maxPrice) where.price.lte = query.maxPrice;
+    }
+
+    const orderBy =
+      query.sort === "price_asc"   ? { price: "asc" } :
+      query.sort === "price_desc"  ? { price: "desc" } :
+      query.sort === "created_asc" ? { createdAt: "asc" } :
+                                     { createdAt: "desc" };
+
+    const [total, items] = await Promise.all([
+      prisma.property.count({ where }),
+      prisma.property.findMany({
+        where,
+        orderBy,
+        skip: (query.page - 1) * query.perPage,
+        take: query.perPage,
+        include: {
+          images: true,
+          agency: true,
+          location: true,
+        },
+      }),
+    ]);
+
+    return reply.send({
+      hits: items,
+      total,
+      page: query.page,
+      perPage: query.perPage,
+    });
+  });
+
+  // GET /properties/:id
+  app.get("/properties/:id", async (req, reply) => {
+    const params = z.object({ id: z.string() }).parse(req.params);
+    const property = await prisma.property.findUnique({
+      where: { id: params.id },
+      include: { images: true, agency: true, location: true },
+    });
+    if (!property) return reply.code(404).send({ error: "Not found" });
+    return property;
+  });
+
+  // POST /properties (admin)
+  app.post("/properties", { preHandler: adminGuard }, async (req, reply) => {
+    const body = z.object({
+      title: z.string().min(3),
+      description: z.string().min(3),
+      price: z.coerce.number().positive(),
+      purpose: z.enum(["FOR_SALE", "FOR_RENT"]),
+      type: z.nativeEnum((await import("@prisma/client")).PropertyType),
+      bedrooms: z.coerce.number().int().nonnegative().optional(),
+      bathrooms: z.coerce.number().int().nonnegative().optional(),
+      area: z.coerce.number().positive().optional(),
+      coverPhotoUrl: z.string().url().optional(),
+      locationId: z.string(),
+      agencyId: z.string().optional(),
+      imageUrls: z.array(z.string().url()).default([]),
+    }).parse(req.body);
+
+    const created = await prisma.property.create({
+      data: {
+        title: body.title,
+        description: body.description,
+        price: body.price,
+        purpose: body.purpose,
+        type: body.type,
+        bedrooms: body.bedrooms,
+        bathrooms: body.bathrooms,
+        area: body.area,
+        coverPhotoUrl: body.coverPhotoUrl,
+        locationId: body.locationId,
+        agencyId: body.agencyId,
+        images: {
+          create: body.imageUrls.map((url) => ({ url })),
+        },
+      },
+      include: { images: true },
+    });
+
+    return reply.code(201).send(created);
+  });
+
+  // PUT /properties/:id (admin)
+  app.put("/properties/:id", { preHandler: adminGuard }, async (req, reply) => {
+    const params = z.object({ id: z.string() }).parse(req.params);
+    const body = z.object({
+      title: z.string().min(3).optional(),
+      description: z.string().min(3).optional(),
+      price: z.coerce.number().positive().optional(),
+      purpose: z.enum(["FOR_SALE", "FOR_RENT"]).optional(),
+      type: z.nativeEnum((await import("@prisma/client")).PropertyType).optional(),
+      bedrooms: z.coerce.number().int().nonnegative().optional(),
+      bathrooms: z.coerce.number().int().nonnegative().optional(),
+      area: z.coerce.number().positive().optional(),
+      coverPhotoUrl: z.string().url().optional(),
+      locationId: z.string().optional(),
+      agencyId: z.string().optional(),
+    }).parse(req.body);
+
+    const updated = await prisma.property.update({
+      where: { id: params.id },
+      data: body,
+      include: { images: true, agency: true, location: true },
+    });
+
+    return updated;
+  });
+
+  // DELETE /properties/:id (admin)
+  app.delete("/properties/:id", { preHandler: adminGuard }, async (req, reply) => {
+    const params = z.object({ id: z.string() }).parse(req.params);
+    // Cascateia PropertyImage pelo relacionamento (ou deleteMany antes)
+    await prisma.propertyImage.deleteMany({ where: { propertyId: params.id } });
+    await prisma.property.delete({ where: { id: params.id } });
+    return reply.code(204).send();
+  });
+}
