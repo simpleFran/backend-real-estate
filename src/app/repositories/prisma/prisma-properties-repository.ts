@@ -26,4 +26,16 @@ export class PrismaPropertiesRepository implements PropertiesRepository {
             }
         });
     }
+    async addImages(propertyId: string, urls: string[]): Promise<void> {
+        await prisma.property.update({
+            where: { id: propertyId },
+            data: {
+                images: {
+                    create: urls.map((url) => ({ url })),
+                },
+            },
+            include: { images: true },
+        });
+    }
+
 }

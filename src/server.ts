@@ -1,8 +1,15 @@
-import Fastify from 'fastify'
-import { env } from './env'
+import Fastify from 'fastify';
+
+import multipart from "@fastify/multipart";
+import { env } from './env';
 import { propertiesRoutes } from './infra/http/routes/properties.routes';
 
 const app = Fastify()
+
+// registra suporte a multipart
+app.register(multipart);
+
+
 
 app.register(propertiesRoutes, { prefix: "/api/v1/properties" });
 

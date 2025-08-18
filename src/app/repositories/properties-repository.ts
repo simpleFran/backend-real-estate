@@ -22,4 +22,5 @@ export type PropertyWithImages = Prisma.PropertyGetPayload<{
 
 export interface PropertiesRepository {
     create(data: CreatePropertyDTO): Promise<PropertyWithImages>;
+    addImages(propertyId:string,urls:string[]): Promise<void>
 }
